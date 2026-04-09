@@ -1,13 +1,21 @@
+import re
 import ollama
 import chromadb
 from sentence_transformers import SentenceTransformer
 from rank_bm25 import BM25Okapi
 
 # --- Config ---
-TOP_K = 5        # retrieve more candidates before fusion
-FINAL_K = 3      # how many to send to the LLM after reranking
+TOP_K = 5
+FINAL_K = 3
 MODEL = "mistral"
-RRF_K = 60       # RRF constant, 60 is the standard default
+RRF_K = 60
+
+# Keywords that signal a list/aggregate question
+AGGREGATE_TRIGGERS = [
+    "who are", "list", "all the", "every", "members",
+    "roster", "what are all", "give me all",
+    "enumerate", "full list", "everyone"
+]
 
 # --- Setup ---
 client = chromadb.PersistentClient(path=".chromadb")
@@ -15,8 +23,13 @@ collection = client.get_or_create_collection("knowledge-base")
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
 
 
+def is_aggregate_query(question: str) -> bool:
+    """Detect if the question requires full document retrieval."""
+    q = question.lower()
+    return any(trigger in q for trigger in AGGREGATE_TRIGGERS)
+
+
 def load_all_chunks() -> list[dict]:
-    """Pull everything from ChromaDB to build the BM25 index."""
     results = collection.get(include=["documents", "metadatas"])
     return [
         {"id": id_, "text": doc, "source": meta["source"]}
@@ -28,68 +41,118 @@ def load_all_chunks() -> list[dict]:
     ]
 
 
-def reciprocal_rank_fusion(
-    semantic_hits: list[dict],
-    bm25_hits: list[dict],
-    k: int = RRF_K
-) -> list[dict]:
-    """Merge two ranked lists into one using RRF scoring."""
-    scores = {}
+def retrieve_semantic(question: str, n: int) -> list[dict]:
+    embedding = embed_model.encode(question).tolist()
+    results = collection.query(
+        query_embeddings=[embedding],
+        n_results=n,
+        include=["documents", "metadatas", "distances"]
+    )
+    return [
+        {"id": id_, "text": doc, "source": meta["source"], "score": dist}
+        for id_, doc, meta, dist in zip(
+            results["ids"][0],
+            results["documents"][0],
+            results["metadatas"][0],
+            results["distances"][0]
+        )
+    ]
 
+
+def retrieve_bm25(question: str, all_chunks: list[dict], n: int) -> list[dict]:
+    tokenized_corpus = [c["text"].lower().split() for c in all_chunks]
+    bm25 = BM25Okapi(tokenized_corpus)
+    scores = bm25.get_scores(question.lower().split())
+    scored = sorted(zip(all_chunks, scores), key=lambda x: x[1], reverse=True)
+    return [
+        {"id": c["id"], "text": c["text"], "source": c["source"], "score": s}
+        for c, s in scored[:n]
+    ]
+
+
+def reciprocal_rank_fusion(semantic_hits, bm25_hits, k=RRF_K) -> list[dict]:
+    scores = {}
     for rank, hit in enumerate(semantic_hits):
         id_ = hit["id"]
         scores[id_] = scores.get(id_, {"hit": hit, "score": 0})
         scores[id_]["score"] += 1 / (k + rank + 1)
-
     for rank, hit in enumerate(bm25_hits):
         id_ = hit["id"]
         scores[id_] = scores.get(id_, {"hit": hit, "score": 0})
         scores[id_]["score"] += 1 / (k + rank + 1)
-
     ranked = sorted(scores.values(), key=lambda x: x["score"], reverse=True)
     return [r["hit"] for r in ranked]
 
 
-def retrieve_semantic(question: str, all_chunks: list[dict]) -> list[dict]:
-    embedding = embed_model.encode(question).tolist()
-    results = collection.query(
-        query_embeddings=[embedding],
-        n_results=TOP_K,
-        include=["documents", "metadatas", "distances"]
-    )
-    hits = []
-    for id_, doc, meta, dist in zip(
-        results["ids"][0],
-        results["documents"][0],
-        results["metadatas"][0],
-        results["distances"][0]
-    ):
-        hits.append({"id": id_, "text": doc, "source": meta["source"], "score": dist})
-    return hits
+def identify_target_document(question: str, all_chunks: list[dict]) -> str | None:
+    """
+    For aggregate queries, find which document the question is about
+    by running a quick hybrid search and taking the top result's source.
+    """
+    semantic_hits = retrieve_semantic(question, TOP_K)
+    bm25_hits = retrieve_bm25(question, all_chunks, TOP_K)
+    fused = reciprocal_rank_fusion(semantic_hits, bm25_hits)
+    if fused:
+        return fused[0]["source"]
+    return None
 
 
-def retrieve_bm25(question: str, all_chunks: list[dict]) -> list[dict]:
-    tokenized_corpus = [c["text"].lower().split() for c in all_chunks]
-    bm25 = BM25Okapi(tokenized_corpus)
-    tokenized_query = question.lower().split()
-    scores = bm25.get_scores(tokenized_query)
+def retrieve_full_document(source: str, all_chunks: list[dict]) -> list[dict]:
+    """Return all chunks belonging to a specific source file, in order."""
+    return [c for c in all_chunks if c["source"] == source]
 
-    # Pair each chunk with its BM25 score and sort
-    scored = sorted(
-        zip(all_chunks, scores),
-        key=lambda x: x[1],
-        reverse=True
-    )
-    return [{"id": c["id"], "text": c["text"], "source": c["source"], "score": s}
-            for c, s in scored[:TOP_K]]
+def retrieve_combined(question: str, all_chunks: list[dict]) -> list[dict]:
+    """
+    For aggregate queries:
+    1. Pull all chunks from the most relevant document
+    2. Run hybrid Top-K across the rest of the corpus
+    3. Append any Top-K chunks that come from different sources (no overlap)
+    """
+    # Step 1 — identify and pull the full target document
+    target_doc = identify_target_document(question, all_chunks)
+    if not target_doc:
+        # No clear target, fall back to pure hybrid Top-K
+        return reciprocal_rank_fusion(
+            retrieve_semantic(question, TOP_K),
+            retrieve_bm25(question, all_chunks, TOP_K)
+        )[:FINAL_K]
 
+    full_doc_chunks = retrieve_full_document(target_doc, all_chunks)
+    print(f"  🎯 Target document: {target_doc} ({len(full_doc_chunks)} chunks)")
 
-def build_prompt(question: str, chunks: list[dict]) -> str:
+    # Step 2 — run hybrid Top-K but exclude the target document entirely
+    outside_chunks = [c for c in all_chunks if c["source"] != target_doc]
+    if not outside_chunks:
+        return full_doc_chunks  # nothing else in the corpus
+
+    semantic_hits = retrieve_semantic(question, TOP_K)
+    bm25_hits = retrieve_bm25(question, outside_chunks, TOP_K)
+
+    # Filter semantic hits to outside chunks only
+    outside_ids = {c["id"] for c in outside_chunks}
+    semantic_hits = [h for h in semantic_hits if h["id"] in outside_ids]
+
+    top_k_outside = reciprocal_rank_fusion(semantic_hits, bm25_hits)[:FINAL_K]
+
+    # Step 3 — append only if no source overlap with target doc
+    appended = []
+    for chunk in top_k_outside:
+        if chunk["source"] != target_doc:
+            appended.append(chunk)
+            print(f"  ➕ Appended from: {chunk['source']} — {chunk['text'][:60]}...")
+
+    return full_doc_chunks + appended
+
+def build_prompt(question: str, chunks: list[dict], aggregate: bool) -> str:
     context = "\n\n---\n\n".join(
         f"[Source: {c['source']}]\n{c['text']}" for c in chunks
     )
-    return f"""You are a helpful assistant. Answer the question using ONLY the context below.
-If the answer isn't in the context, say "I don't know based on my notes."
+    instruction = (
+        "List all relevant items found in the context below. Be complete and thorough."
+        if aggregate else
+        "Answer the question using ONLY the context below. If the answer isn't in the context, say 'I don't know based on my notes.'"
+    )
+    return f"""You are a helpful assistant. {instruction}
 
 Context:
 {context}
@@ -98,25 +161,28 @@ Question: {question}
 Answer:"""
 
 
+
+
 def query(question: str):
-    print(f"\n🔍 Question: {question}\n")
-
+    print(f"\n🔍 Question: {question}")
     all_chunks = load_all_chunks()
+    aggregate = is_aggregate_query(question)
 
-    semantic_hits = retrieve_semantic(question, all_chunks)
-    bm25_hits = retrieve_bm25(question, all_chunks)
-    fused = reciprocal_rank_fusion(semantic_hits, bm25_hits)[:FINAL_K]
+    if aggregate:
+        print("  📋 Detected aggregate query — combined retrieval")
+        chunks = retrieve_combined(question, all_chunks)
+    else:
+        print("  🔎 Specific query — hybrid Top-K")
+        chunks = reciprocal_rank_fusion(
+            retrieve_semantic(question, TOP_K),
+            retrieve_bm25(question, all_chunks, TOP_K)
+        )[:FINAL_K]
 
-    print("📄 Retrieved chunks (after fusion):")
-    for i, c in enumerate(fused):
-        print(f"  [{i+1}] {c['source']} — {c['text'][:80]}...")
+    print(f"  📄 Sending {len(chunks)} chunks to LLM\n")
 
-    prompt = build_prompt(question, fused)
-
-    print("\n🤖 Generating answer...\n")
     response = ollama.chat(
         model=MODEL,
-        messages=[{"role": "user", "content": prompt}]
+        messages=[{"role": "user", "content": build_prompt(question, chunks, aggregate)}]
     )
     print("💬 Answer:", response["message"]["content"])
 
