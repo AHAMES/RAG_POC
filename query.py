@@ -1,13 +1,16 @@
+import os
 import re
-import ollama
 import chromadb
+from anthropic import Anthropic
 from sentence_transformers import SentenceTransformer
 from rank_bm25 import BM25Okapi
+from dotenv import load_dotenv
+
 
 # --- Config ---
 TOP_K = 5
 FINAL_K = 3
-MODEL = "mistral"
+MODEL = "claude-haiku-4-5"
 RRF_K = 60
 
 # Keywords that signal a list/aggregate question
@@ -21,6 +24,7 @@ AGGREGATE_TRIGGERS = [
 client = chromadb.PersistentClient(path=".chromadb")
 collection = client.get_or_create_collection("knowledge-base")
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
+anthropic = Anthropic()
 
 
 def is_aggregate_query(question: str) -> bool:
@@ -180,11 +184,18 @@ def query(question: str):
 
     print(f"  📄 Sending {len(chunks)} chunks to LLM\n")
 
-    response = ollama.chat(
+    # Replace the ollama.chat() call with this
+    print("💬 Answer: ", end="", flush=True)
+
+    with anthropic.messages.stream(
         model=MODEL,
+        max_tokens=1024,
         messages=[{"role": "user", "content": build_prompt(question, chunks, aggregate)}]
-    )
-    print("💬 Answer:", response["message"]["content"])
+    ) as stream:
+        for text in stream.text_stream:
+            print(text, end="", flush=True)
+
+    print()  # newline after streaming completes
 
 
 if __name__ == "__main__":
