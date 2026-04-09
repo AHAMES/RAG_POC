@@ -5,6 +5,7 @@ import json
 import chromadb
 from sentence_transformers import SentenceTransformer
 from pypdf import PdfReader
+from crawler import fetch_urls_from_text
 
 # --- Config ---
 DOCS_DIR = "../P2E/P2E gming/Campaign"
@@ -51,9 +52,14 @@ def store_chunks(chunks: list[str], filename: str):
 def ingest_markdown(filepath: str):
     with open(filepath, "r", encoding="utf-8") as f:
         text = f.read()
+
+    # Crawl any URLs found and append their content
+    crawled = fetch_urls_from_text(text)
+    if crawled:
+        text = text + "\n\n" + crawled
+
     chunks = chunk_text(text, CHUNK_SIZE, CHUNK_OVERLAP)
     store_chunks(chunks, os.path.basename(filepath))
-
 
 def ingest_pdf(filepath: str):
     reader = PdfReader(filepath)
