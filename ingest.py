@@ -1,17 +1,20 @@
+# --- Config ---
 import os
 import glob
-from sentence_transformers import SentenceTransformer
+import json
 import chromadb
+from sentence_transformers import SentenceTransformer
+from pypdf import PdfReader
 
 # --- Config ---
 DOCS_DIR = "../P2E/P2E gming/Campaign"
-CHUNK_SIZE = 500        # characters per chunk
-CHUNK_OVERLAP = 50      # overlap between chunks to preserve context
+CHUNK_SIZE = 500
+CHUNK_OVERLAP = 50
 
 # --- Setup ---
 client = chromadb.PersistentClient(path=".chromadb")
 collection = client.get_or_create_collection("knowledge-base")
-model = SentenceTransformer("all-MiniLM-L6-v2")  # small, fast, free
+model = SentenceTransformer("all-MiniLM-L6-v2")
 
 
 def chunk_text(text: str, size: int, overlap: int) -> list[str]:
@@ -21,33 +24,100 @@ def chunk_text(text: str, size: int, overlap: int) -> list[str]:
         end = start + size
         chunks.append(text[start:end])
         start += size - overlap
-    return chunks
+    return [c for c in chunks if c.strip()]  # drop empty chunks
 
 
-def ingest_file(filepath: str):
-    with open(filepath, "r", encoding="utf-8") as f:
-        text = f.read()
+def store_chunks(chunks: list[str], filename: str):
+    if not chunks:
+        print(f"  ⚠ No content extracted from {filename}, skipping.")
+        return
 
-    chunks = chunk_text(text, CHUNK_SIZE, CHUNK_OVERLAP)
-    embeddings = model.encode(chunks).tolist()
+    # Prepend filename to each chunk before embedding
+    # Strip extension and replace hyphens/underscores for readability
+    label = os.path.splitext(filename)[0].replace("-", " ").replace("_", " ")
+    enriched = [f"[Document: {label}]\n{chunk}" for chunk in chunks]
 
-    # Use filename + chunk index as unique IDs
-    filename = os.path.basename(filepath)
+    embeddings = model.encode(enriched).tolist()
     ids = [f"{filename}::chunk{i}" for i in range(len(chunks))]
-
     collection.upsert(
         ids=ids,
-        documents=chunks,
+        documents=enriched,   # store enriched version
         embeddings=embeddings,
         metadatas=[{"source": filename, "chunk": i} for i in range(len(chunks))]
     )
-    print(f"✓ Ingested {len(chunks)} chunks from {filename}")
+    print(f"  ✓ {len(chunks)} chunks from {filename}")
+
+
+def ingest_markdown(filepath: str):
+    with open(filepath, "r", encoding="utf-8") as f:
+        text = f.read()
+    chunks = chunk_text(text, CHUNK_SIZE, CHUNK_OVERLAP)
+    store_chunks(chunks, os.path.basename(filepath))
+
+
+def ingest_pdf(filepath: str):
+    reader = PdfReader(filepath)
+    pages = []
+    for page in reader.pages:
+        text = page.extract_text()
+        if text:
+            pages.append(text)
+    full_text = "\n\n".join(pages)
+    chunks = chunk_text(full_text, CHUNK_SIZE, CHUNK_OVERLAP)
+    store_chunks(chunks, os.path.basename(filepath))
+
+
+def ingest_canvas(filepath: str):
+    with open(filepath, "r", encoding="utf-8") as f:
+        canvas = json.load(f)
+
+    # Extract only text nodes — file/link/group nodes don't carry direct content
+    text_nodes = [
+        node["text"]
+        for node in canvas.get("nodes", [])
+        if node.get("type") == "text" and node.get("text", "").strip()
+    ]
+
+    if not text_nodes:
+        print(f"  ⚠ No text nodes found in {os.path.basename(filepath)}, skipping.")
+        return
+
+    # Each node is chunked independently to preserve its context
+    filename = os.path.basename(filepath)
+    all_chunks = []
+    for node_idx, node_text in enumerate(text_nodes):
+        node_chunks = chunk_text(node_text, CHUNK_SIZE, CHUNK_OVERLAP)
+        # Prefix node index into ID to avoid collisions across nodes
+        for chunk_idx, chunk in enumerate(node_chunks):
+            all_chunks.append((f"{filename}::node{node_idx}::chunk{chunk_idx}", chunk))
+
+    if not all_chunks:
+        return
+
+    ids = [c[0] for c in all_chunks]
+    texts = [c[1] for c in all_chunks]
+    embeddings = model.encode(texts).tolist()
+    collection.upsert(
+        ids=ids,
+        documents=texts,
+        embeddings=embeddings,
+        metadatas=[{"source": filename, "chunk": i} for i in range(len(texts))]
+    )
+    print(f"  ✓ {len(texts)} chunks from {len(text_nodes)} canvas nodes in {filename}")
 
 
 if __name__ == "__main__":
     md_files = glob.glob(f"{DOCS_DIR}/**/*.md", recursive=True)
-    if not md_files:
-        print("No .md files found in data/")
+    pdf_files = glob.glob(f"{DOCS_DIR}/**/*.pdf", recursive=True)
+    canvas_files = glob.glob(f"{DOCS_DIR}/**/*.canvas", recursive=True)
+
+    print(f"Found: {len(md_files)} markdown, {len(pdf_files)} PDF, {len(canvas_files)} canvas\n")
+
     for fp in md_files:
-        ingest_file(fp)
-    print("Done. Collection size:", collection.count())
+        ingest_markdown(fp)
+    for fp in pdf_files:
+        ingest_pdf(fp)
+    for fp in canvas_files:
+        ingest_canvas(fp)
+
+    print(f"\nDone. Total chunks in collection: {collection.count()}")
