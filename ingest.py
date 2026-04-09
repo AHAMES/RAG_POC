@@ -3,12 +3,17 @@ import os
 import glob
 import json
 import chromadb
+from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 from pypdf import PdfReader
 from crawler import fetch_urls_from_text
 
+
+load_dotenv()
+ingest_dir = os.getenv("INGEST_DIR")
+
 # --- Config ---
-DOCS_DIR = "../P2E/P2E gming/Campaign"
+DOCS_DIR = f"{ingest_dir}"
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
 
