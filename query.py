@@ -1,8 +1,7 @@
 import os
 import re
 import chromadb
-from google import genai
-from google.genai import types
+from groq import Groq
 from sentence_transformers import SentenceTransformer
 from rank_bm25 import BM25Okapi
 from dotenv import load_dotenv
@@ -13,9 +12,8 @@ load_dotenv()
 TOP_K = 5
 FINAL_K = 3
 RRF_K = 60
-MODEL = "gemini-2.0-flash"
+MODEL = "llama-3.3-70b-versatile"  # best free model on Groq
 
-# Keywords that signal a list/aggregate question
 AGGREGATE_TRIGGERS = [
     "who are", "list", "all the", "every", "members",
     "roster", "what are all", "give me all",
@@ -26,7 +24,8 @@ AGGREGATE_TRIGGERS = [
 chroma_client = chromadb.PersistentClient(path=".chromadb")
 collection = chroma_client.get_or_create_collection("knowledge-base")
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
-llm = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+llm = Groq(api_key=os.getenv("GROQ_API_KEY"))
+
 
 
 
@@ -172,17 +171,26 @@ Answer:"""
 def generate(prompt: str, aggregate: bool) -> None:
     max_tokens = 2048 if aggregate else 1024
 
-    response = llm.models.generate_content_stream(
+    stream = llm.chat.completions.create(
         model=MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(max_output_tokens=max_tokens)
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=max_tokens,
+        stream=True
     )
 
     print("💬 Answer: ", end="", flush=True)
-    for chunk in response:
-        if chunk.text:
-            print(chunk.text, end="", flush=True)
+    for chunk in stream:
+        delta = chunk.choices[0].delta.content
+        if delta:
+            print(delta, end="", flush=True)
     print()
+
+    # Token usage after stream
+    try:
+        usage = chunk.x_groq.usage
+        print(f"\n  📊 Tokens — input: {usage.prompt_tokens}, output: {usage.completion_tokens}")
+    except Exception:
+        pass
 
 # --- Main loop ---
 
