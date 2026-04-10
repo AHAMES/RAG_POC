@@ -1,6 +1,7 @@
 import os
 import re
 import chromadb
+import numpy as np
 from groq import Groq
 from sentence_transformers import SentenceTransformer
 from rank_bm25 import BM25Okapi
@@ -97,9 +98,42 @@ def identify_target_document(question: str, all_chunks: list[dict]) -> str | Non
     return fused[0]["source"] if fused else None
 
 
-def retrieve_full_document(source: str, all_chunks: list[dict]) -> list[dict]:
-    """Return all chunks belonging to a specific source file, in order."""
-    return [c for c in all_chunks if c["source"] == source]
+def retrieve_full_document(
+    source: str,
+    all_chunks: list[dict],
+    question: str = None,
+    window: int = 50
+) -> list[dict]:
+    """
+    Return chunks from a source file.
+    If the document has more than `window` chunks and a question is provided,
+    anchor the window to the most relevant chunk and return up to `window` chunks from there.
+    """
+    doc_chunks = [c for c in all_chunks if c["source"] == source]
+
+    if len(doc_chunks) <= window or question is None:
+        return doc_chunks
+
+    # Find the most relevant chunk within this document using semantic search
+    doc_texts = [c["text"] for c in doc_chunks]
+    query_embedding = embed_model.encode(question).tolist()
+    doc_embeddings = embed_model.encode(doc_texts).tolist()
+
+    # Cosine similarity between query and each chunk
+    import numpy as np
+    q = np.array(query_embedding)
+    scores = [
+        float(np.dot(q, np.array(e)) / (np.linalg.norm(q) * np.linalg.norm(e) + 1e-10))
+        for e in doc_embeddings
+    ]
+
+    anchor_idx = int(np.argmax(scores))
+    start = max(0, anchor_idx - 5)          # 5 chunks before the anchor for context
+    end = min(len(doc_chunks), start + window)
+    start = max(0, end - window)            # adjust start if end hit the boundary
+
+    print(f"  📖 Large document ({len(doc_chunks)} chunks) — windowing [{start}:{end}] anchored at chunk {anchor_idx}")
+    return doc_chunks[start:end]
 
 def retrieve_combined(question: str, all_chunks: list[dict]) -> list[dict]:
     """
@@ -111,13 +145,13 @@ def retrieve_combined(question: str, all_chunks: list[dict]) -> list[dict]:
     # Step 1 — identify and pull the full target document
     target_doc = identify_target_document(question, all_chunks)
     if not target_doc:
-        # No clear target, fall back to pure hybrid Top-K
         return reciprocal_rank_fusion(
             retrieve_semantic(question, TOP_K),
             retrieve_bm25(question, all_chunks, TOP_K)
         )[:FINAL_K]
 
-    full_doc_chunks = retrieve_full_document(target_doc, all_chunks)
+    # Pass question so large documents get windowed correctly
+    full_doc_chunks = retrieve_full_document(target_doc, all_chunks, question=question)
     print(f"  🎯 Target document: {target_doc} ({len(full_doc_chunks)} chunks)")
 
     # Step 2 — run hybrid Top-K but exclude the target document entirely
