@@ -1,17 +1,19 @@
 import os
 import re
 import chromadb
-from anthropic import Anthropic
+from google import genai
+from google.genai import types
 from sentence_transformers import SentenceTransformer
 from rank_bm25 import BM25Okapi
 from dotenv import load_dotenv
 
+load_dotenv()
 
 # --- Config ---
 TOP_K = 5
 FINAL_K = 3
-MODEL = "claude-haiku-4-5"
 RRF_K = 60
+MODEL = "gemini-2.0-flash"
 
 # Keywords that signal a list/aggregate question
 AGGREGATE_TRIGGERS = [
@@ -21,17 +23,14 @@ AGGREGATE_TRIGGERS = [
 ]
 
 # --- Setup ---
-client = chromadb.PersistentClient(path=".chromadb")
-collection = client.get_or_create_collection("knowledge-base")
+chroma_client = chromadb.PersistentClient(path=".chromadb")
+collection = chroma_client.get_or_create_collection("knowledge-base")
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
-anthropic = Anthropic()
+llm = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 
-def is_aggregate_query(question: str) -> bool:
-    """Detect if the question requires full document retrieval."""
-    q = question.lower()
-    return any(trigger in q for trigger in AGGREGATE_TRIGGERS)
 
+# --- Retrieval ---
 
 def load_all_chunks() -> list[dict]:
     results = collection.get(include=["documents", "metadatas"])
@@ -63,18 +62,18 @@ def retrieve_semantic(question: str, n: int) -> list[dict]:
     ]
 
 
-def retrieve_bm25(question: str, all_chunks: list[dict], n: int) -> list[dict]:
-    tokenized_corpus = [c["text"].lower().split() for c in all_chunks]
+def retrieve_bm25(question: str, chunks: list[dict], n: int) -> list[dict]:
+    tokenized_corpus = [c["text"].lower().split() for c in chunks]
     bm25 = BM25Okapi(tokenized_corpus)
     scores = bm25.get_scores(question.lower().split())
-    scored = sorted(zip(all_chunks, scores), key=lambda x: x[1], reverse=True)
+    scored = sorted(zip(chunks, scores), key=lambda x: x[1], reverse=True)
     return [
         {"id": c["id"], "text": c["text"], "source": c["source"], "score": s}
         for c, s in scored[:n]
     ]
 
 
-def reciprocal_rank_fusion(semantic_hits, bm25_hits, k=RRF_K) -> list[dict]:
+def reciprocal_rank_fusion(semantic_hits: list[dict], bm25_hits: list[dict], k: int = RRF_K) -> list[dict]:
     scores = {}
     for rank, hit in enumerate(semantic_hits):
         id_ = hit["id"]
@@ -96,9 +95,7 @@ def identify_target_document(question: str, all_chunks: list[dict]) -> str | Non
     semantic_hits = retrieve_semantic(question, TOP_K)
     bm25_hits = retrieve_bm25(question, all_chunks, TOP_K)
     fused = reciprocal_rank_fusion(semantic_hits, bm25_hits)
-    if fused:
-        return fused[0]["source"]
-    return None
+    return fused[0]["source"] if fused else None
 
 
 def retrieve_full_document(source: str, all_chunks: list[dict]) -> list[dict]:
@@ -129,13 +126,10 @@ def retrieve_combined(question: str, all_chunks: list[dict]) -> list[dict]:
     if not outside_chunks:
         return full_doc_chunks  # nothing else in the corpus
 
-    semantic_hits = retrieve_semantic(question, TOP_K)
-    bm25_hits = retrieve_bm25(question, outside_chunks, TOP_K)
-
     # Filter semantic hits to outside chunks only
     outside_ids = {c["id"] for c in outside_chunks}
-    semantic_hits = [h for h in semantic_hits if h["id"] in outside_ids]
-
+    semantic_hits = [h for h in retrieve_semantic(question, TOP_K) if h["id"] in outside_ids]
+    bm25_hits = retrieve_bm25(question, outside_chunks, TOP_K)
     top_k_outside = reciprocal_rank_fusion(semantic_hits, bm25_hits)[:FINAL_K]
 
     # Step 3 — append only if no source overlap with target doc
@@ -146,6 +140,14 @@ def retrieve_combined(question: str, all_chunks: list[dict]) -> list[dict]:
             print(f"  ➕ Appended from: {chunk['source']} — {chunk['text'][:60]}...")
 
     return full_doc_chunks + appended
+
+
+# --- Prompting ---
+
+def is_aggregate_query(question: str) -> bool:
+    q = question.lower()
+    return any(trigger in q for trigger in AGGREGATE_TRIGGERS)
+
 
 def build_prompt(question: str, chunks: list[dict], aggregate: bool) -> str:
     context = "\n\n---\n\n".join(
@@ -165,7 +167,24 @@ Question: {question}
 Answer:"""
 
 
+# --- Generation ---
 
+def generate(prompt: str, aggregate: bool) -> None:
+    max_tokens = 2048 if aggregate else 1024
+
+    response = llm.models.generate_content_stream(
+        model=MODEL,
+        contents=prompt,
+        config=types.GenerateContentConfig(max_output_tokens=max_tokens)
+    )
+
+    print("💬 Answer: ", end="", flush=True)
+    for chunk in response:
+        if chunk.text:
+            print(chunk.text, end="", flush=True)
+    print()
+
+# --- Main loop ---
 
 def query(question: str):
     print(f"\n🔍 Question: {question}")
@@ -173,7 +192,7 @@ def query(question: str):
     aggregate = is_aggregate_query(question)
 
     if aggregate:
-        print("  📋 Detected aggregate query — combined retrieval")
+        print("  📋 Aggregate query — combined retrieval")
         chunks = retrieve_combined(question, all_chunks)
     else:
         print("  🔎 Specific query — hybrid Top-K")
@@ -183,19 +202,7 @@ def query(question: str):
         )[:FINAL_K]
 
     print(f"  📄 Sending {len(chunks)} chunks to LLM\n")
-
-    # Replace the ollama.chat() call with this
-    print("💬 Answer: ", end="", flush=True)
-
-    with anthropic.messages.stream(
-        model=MODEL,
-        max_tokens=1024,
-        messages=[{"role": "user", "content": build_prompt(question, chunks, aggregate)}]
-    ) as stream:
-        for text in stream.text_stream:
-            print(text, end="", flush=True)
-
-    print()  # newline after streaming completes
+    generate(build_prompt(question, chunks, aggregate), aggregate)
 
 
 if __name__ == "__main__":
