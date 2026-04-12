@@ -181,6 +181,10 @@ def is_aggregate_query(question: str) -> bool:
     q = question.lower()
     return any(trigger in q for trigger in AGGREGATE_TRIGGERS)
 
+def load_prompt_template() -> str:
+    with open("prompt_template.txt", "r", encoding="utf-8") as f:
+        return f.read()
+
 
 def build_prompt(question: str, chunks: list[dict], aggregate: bool) -> str:
     context = "\n\n---\n\n".join(
@@ -191,13 +195,8 @@ def build_prompt(question: str, chunks: list[dict], aggregate: bool) -> str:
         if aggregate else
         "Answer the question using ONLY the context below. If the answer isn't in the context, say 'I don't know based on my notes.'"
     )
-    return f"""You are a helpful assistant. {instruction}
-
-Context:
-{context}
-
-Question: {question}
-Answer:"""
+    template = load_prompt_template()
+    return template.format(instruction=instruction, context=context, question=question)
 
 
 # --- Generation ---

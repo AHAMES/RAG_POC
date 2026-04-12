@@ -3,3 +3,8 @@
 .vscode\*
 *.sqlite3
 .env
+prompt_template.txt
+eval_dataset.json
+eval_results.json
+mlflow.db
+*.cpython-312
