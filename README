@@ -1,0 +1,53 @@
+# RAG and Crawler for Markdown documents
+
+## Introduction
+
+As a data scientist, a lot of my experience is related to the kind of data I work with that is available to from my clients. Very little of the data and the projects I work on have much to do about LLMs in general, which has caused a gap in the expected work experience in the past few years.
+
+I did not completely lack knowledge at the start of this project, between courses on propiertery platforms at work and studying for interviews, I believe I gained a good understanding on the nature of RAGs and LLMs, however I still lacked the type of transferable experience in creating a system from the ground up. Hence: This project.
+
+## What am I covering?
+
+This project covers the lifecycle of a RAG project, Retrieval-Augmented-Generation. Where the code includes the ingestion of my data into a vector database, and the query needed to create a prompt using data retrieved from the database, and the generation using local LLMs like Mistral and online ones such as Groq. And the evaluation of the generated output.
+
+## What I am not covering?
+
+Deployments. I already have experience in deploying traditional ML models using FastAPI and packaging with Docker. While I still want to cover this due to the deployment taking place in a propiertery platform, LLMs are too significantly expensive. I shall therefore cover these in a different project.
+
+## About myself (and my data)
+
+I have been working as a data scientist for more than 5 years (as of writting, it will remain true however), but in my spare time, I play TableTop Role Playing Games (TTRPGs). I am using [Obsidian](https://obsidian.md/) to write my own notes for running a campaign.
+
+I started the project thinking I could grab any online data to demonstrate.... but then as I walked through the ingestion part, the option of using Markdown files was presented, and as it turns out I had 65 .md files (at the time). So I decided to use my data as placeholder.
+
+Now, besides the previously explained financial reasons for not deploying the model, a part of my data is composed of wiki links that were crawled to enrich the data, which is protected by through copyright laws. Additionally, I prefer to keep those details as private as possible, which is why complete extent of my data will not be made public at the time.
+
+Besides the crawling module, most parts this project are applicable to any .md, .pdf, and .Canvas (Obsidian) files created as long as they're specified in the .env file.
+
+## Tools used
+
+This project was written for python 3.12
+
+### Data Ingestion & Parsing
+
++ pypdf — PDF text extraction
++ beautifulsoup4 — HTML parsing for the web crawler
++ requests — HTTP requests for the crawler
++ json (stdlib) — Canvas file parsing
+
+### Embeddings & Vector Storage
+
++ sentence-transformers — Local embedding model (all-MiniLM-L6-v2)
++ chromadb — Local persistent vector database
+
+### Retrieval
+
++ rank-bm25 — BM25 keyword retrieval (BM25Okapi)
++ numpy — Cosine similarity calculations for windowing and evaluation
+
+### LLM Integration
+
++ ollama — Local LLM inference (Mistral, used in Layer 1)
++ groq — Groq API client (LLaMA 3.3 70B, current)
++ python-dotenv — API key management via .env
+

@@ -1,0 +1,20 @@
+# Ingestion & Parsing
+pypdf
+beautifulsoup4
+requests
+
+# Embeddings & Vector Storage
+sentence-transformers
+chromadb
+
+# Retrieval
+rank-bm25
+numpy
+
+# LLM Integration
+ollama
+groq
+python-dotenv
+
+# Evaluation & Experiment Tracking
+mlflow

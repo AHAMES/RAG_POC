@@ -1,4 +1,5 @@
 import re
+import yaml
 import requests
 from bs4 import Tag
 from bs4 import BeautifulSoup
@@ -41,18 +42,10 @@ def crawl_url(url: str) -> str | None:
     # Stop at references and similar bottom sections
 
     # --- Strip noisy classes and ids from main before extraction ---
-    noise_ids = {
-        "references", "see_also", "notes", "external_links",
-        "bibliography", "further_reading", "toc", "catlinks",
-        "jump-to-nav", "mw-navigation",
-    }
-    noise_classes = {
-        "reflist", "references", "navbox", "sistersitebox",
-        "mw-editsection", "toc", "catlinks", "printfooter",
-        "mw-jump-link", "noprint",
-        "fw-alignment-on", "fw-alignment-off", "fw-alignment-grid",
-        "fw-alignment-cells", "badges-spoilerbanner"
-    }
+    with open("crawling_noise.yaml", 'r') as stream:
+        data_loaded = yaml.safe_load(stream)
+    noise_ids = set(data_loaded['noise_ids'])
+    noise_classes = set(data_loaded['noise_classes'])
 
     for tag in main.find_all(True):
         if not isinstance(tag, Tag) or not hasattr(tag, 'get') or tag is None or len(tag.contents) == 0:

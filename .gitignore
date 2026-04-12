@@ -7,4 +7,5 @@ prompt_template.txt
 eval_dataset.json
 eval_results.json
 mlflow.db
-*.cpython-312
+*.cpython-312*
+crawling_noise.yaml
