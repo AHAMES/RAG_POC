@@ -1,4 +1,4 @@
-# RAG and Crawler for Markdown documents
+# RAG Proof Of Concept
 
 ## Introduction
 
@@ -66,3 +66,7 @@ The markdown files in my data are mainly for original personal notes, but some o
 ### Chunk size
 
 Let's be honest. There are no correct answers here. If I wanted to make an extensive test for a production model, this is definitely one of the most important parameters to test for cost and retrieval speed in conjunction with the top k retrieved chunks.
+
+### LLM choice
+
+Initial testing used local models via Ollama (Mistral). The project was later migrated to Groq's API running LLaMA 3.3 70B. The preference on LLMs is currently based on upfront development costs only, not performance.
