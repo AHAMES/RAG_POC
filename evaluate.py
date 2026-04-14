@@ -22,13 +22,13 @@ from query import (
 
 load_dotenv()
 
-# --- Setup ---
+#  Setup
 llm = Groq()
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
 EVAL_DATASET = "eval_dataset.json"
 
 
-# --- Metrics ---
+#  Metrics
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
     a, b = np.array(a), np.array(b)
@@ -58,11 +58,14 @@ def score_faithfulness(answer: str, chunks: list[dict], sample_size: int = 5) ->
     # Sample to avoid sending too many embeddings
     sentences = sentences[:sample_size]
     chunk_texts = [c["text"] for c in chunks]
+    chunk_embs = embed_model.encode(chunk_texts).tolist()
 
     supported = 0
     for sentence in sentences:
         s_emb = embed_model.encode(sentence).tolist()
-        chunk_embs = embed_model.encode(chunk_texts).tolist()
+
+        # Reviews the cosine similarity retrieved chunks and the generated answer's sentences.
+        # If the similarity is higher than 0.5, the sentence is supported -> increased faithfulness.
         sims = [cosine_similarity(s_emb, c_emb) for c_emb in chunk_embs]
         if max(sims) > 0.5:   # threshold: sentence is "supported" by at least one chunk
             supported += 1
@@ -91,7 +94,7 @@ def generate_answer(prompt: str) -> str:
     return response.choices[0].message.content.strip()
 
 
-# --- Evaluation runner ---
+#  Evaluation runner
 
 def evaluate():
     with open(EVAL_DATASET, "r", encoding="utf-8") as f:

@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# --- Config ---
+#  Config
 TOP_K = 5
 FINAL_K = 3
 RRF_K = 60
@@ -21,7 +21,7 @@ AGGREGATE_TRIGGERS = [
     "enumerate", "full list", "everyone"
 ]
 
-# --- Setup ---
+#  Setup
 chroma_client = chromadb.PersistentClient(path=".chromadb")
 collection = chroma_client.get_or_create_collection("knowledge-base")
 embed_model = SentenceTransformer("all-MiniLM-L6-v2")
@@ -30,7 +30,7 @@ llm = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
 
 
-# --- Retrieval ---
+#  Retrieval
 
 def load_all_chunks() -> list[dict]:
     results = collection.get(include=["documents", "metadatas"])
@@ -102,7 +102,7 @@ def retrieve_full_document(
     source: str,
     all_chunks: list[dict],
     question: str = None,
-    window: int = 50
+    window: int = 20
 ) -> list[dict]:
     """
     Return chunks from a source file.
@@ -175,7 +175,7 @@ def retrieve_combined(question: str, all_chunks: list[dict]) -> list[dict]:
     return full_doc_chunks + appended
 
 
-# --- Prompting ---
+#  Prompting
 
 def is_aggregate_query(question: str) -> bool:
     q = question.lower()
@@ -187,7 +187,7 @@ def load_prompt_template() -> str:
 
 
 def build_prompt(question: str, chunks: list[dict], aggregate: bool) -> str:
-    context = "\n\n---\n\n".join(
+    context = "\n\n\n\n".join(
         f"[Source: {c['source']}]\n{c['text']}" for c in chunks
     )
     instruction = (
@@ -199,7 +199,7 @@ def build_prompt(question: str, chunks: list[dict], aggregate: bool) -> str:
     return template.format(instruction=instruction, context=context, question=question)
 
 
-# --- Generation ---
+#  Generation
 
 def generate(prompt: str, aggregate: bool) -> None:
     max_tokens = 2048 if aggregate else 1024
@@ -225,7 +225,7 @@ def generate(prompt: str, aggregate: bool) -> None:
     except Exception:
         pass
 
-# --- Main loop ---
+#  Main loop
 
 def query(question: str):
     print(f"\n🔍 Question: {question}")

@@ -40,7 +40,7 @@ while True:
     print(f"{'='*63}")
 
     for idx, (chunk_num, text) in enumerate(chunks):
-        print(f"\n--- Chunk {chunk_num} ---")
+        print(f"\n Chunk {chunk_num} ")
         print(text)
         if (idx + 1) % 5 == 0:
             cont = input("\n[Enter to continue, 'quit' to stop] ").strip()

@@ -1,4 +1,3 @@
-# --- Config ---
 import os
 import glob
 import json
@@ -12,12 +11,12 @@ from crawler import fetch_urls_from_text
 load_dotenv()
 ingest_dir = os.getenv("INGEST_DIR")
 
-# --- Config ---
+#  Config
 DOCS_DIR = f"{ingest_dir}"
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
 
-# --- Setup ---
+#  Setup
 client = chromadb.PersistentClient(path=".chromadb")
 collection = client.get_or_create_collection("knowledge-base")
 model = SentenceTransformer("all-MiniLM-L6-v2")
@@ -55,10 +54,11 @@ def store_chunks(chunks: list[str], filename: str):
 
 
 def ingest_markdown(filepath: str):
+    """Ingests markdown files from a filepath"""
     with open(filepath, "r", encoding="utf-8") as f:
         text = f.read()
 
-    # Crawl any URLs found and append their content
+    # Crawl any URLs found and append their content at the end for additional context
     crawled = fetch_urls_from_text(text)
     if crawled:
         text = text + "\n\n" + crawled
@@ -67,6 +67,7 @@ def ingest_markdown(filepath: str):
     store_chunks(chunks, os.path.basename(filepath))
 
 def ingest_pdf(filepath: str):
+    """Ingests pdf files from a filepath"""
     reader = PdfReader(filepath)
     pages = []
     for page in reader.pages:
@@ -79,6 +80,7 @@ def ingest_pdf(filepath: str):
 
 
 def ingest_canvas(filepath: str):
+    """Ingests .Canvas (json) files from a filepath"""
     with open(filepath, "r", encoding="utf-8") as f:
         canvas = json.load(f)
 

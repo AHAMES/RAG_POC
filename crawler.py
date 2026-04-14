@@ -4,13 +4,13 @@ import requests
 from bs4 import Tag
 from bs4 import BeautifulSoup
 
-# --- Config ---
+#  Config
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; GameNotesBot/1.0)"}
 TIMEOUT = 10
 
 
 def extract_urls(text: str) -> list[str]:
-    """Find all https:// URLs in a block of text."""
+    """Find all https:// URLs in a block of text with regex"""
     return re.findall(r'https?://[^\s\)\]\>\"]+', text)
 
 def crawl_url(url: str) -> str | None:
@@ -41,27 +41,30 @@ def crawl_url(url: str) -> str | None:
         return None
     # Stop at references and similar bottom sections
 
-    # --- Strip noisy classes and ids from main before extraction ---
+    # Sets of noisy classes and ids to removed before extraction
     with open("crawling_noise.yaml", 'r') as stream:
         data_loaded = yaml.safe_load(stream)
     noise_ids = set(data_loaded['noise_ids'])
     noise_classes = set(data_loaded['noise_classes'])
 
     for tag in main.find_all(True):
+        # Ignores empty tags
         if not isinstance(tag, Tag) or not hasattr(tag, 'get') or tag is None or len(tag.contents) == 0:
             continue
         tag_id = tag.get("id", "").lower().replace(" ", "_")
         tag_classes = {c.lower() for c in tag.get("class", [])}
+        # Removes noisy ids and tags from the list
         if tag_id in noise_ids or tag_classes & noise_classes:
             tag.decompose()
 
-
+    # Extracts text from the remaining content
     main_text = main.get_text(separator="\n")
     output_text = ""
     for line in main_text.splitlines():
         if line.strip().lower() in noise_ids:
             break
         output_text = output_text + f"\n{line}"
+
     # Collapse excessive whitespace
     text = "\n".join(line.strip() for line in output_text.splitlines() if line.strip())
     return text or None
@@ -77,6 +80,7 @@ def fetch_urls_from_text(text: str) -> str:
     appended = []
     for url in urls:
         print(f"  🌐 Crawling: {url}")
+        # Some of my URLs include () which get removed, this adds `)` back.
         if "(" in url:
             url = url + ")"
         content = crawl_url(url)
